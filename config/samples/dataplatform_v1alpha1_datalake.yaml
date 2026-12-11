@@ -83,7 +83,7 @@ spec:
   # Query engine. Namespace defaults to "trino".
   trino:
     enabled: true
-    # image: trinodb/trino:476
+    # image: trinodb/trino:484
     # publicURL: https://trino.example.com
     workers: 0
     # extraConfig:

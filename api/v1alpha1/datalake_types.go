@@ -61,7 +61,7 @@ const (
 	DefaultDebeziumCompactionSchedule = "0 */6 * * *"
 	DefaultDebeziumCompactionFileSize = "128MB"
 	DefaultLakekeeperImage            = "quay.io/lakekeeper/catalog:v0.13.3"
-	DefaultTrinoImage                 = "trinodb/trino:476"
+	DefaultTrinoImage                 = "trinodb/trino:484"
 	DefaultPostgresImage              = "postgres:17"
 	// Upstream minio/minio and minio/mc images are no longer anonymously
 	// pullable (Docker Hub deleted the repos; quay.io returns 401). These are
@@ -1063,7 +1063,8 @@ type TrinoSpec struct {
 	// Defaults to "trino". Use a unique value if you create multiple DataLakes.
 	// +optional
 	Namespace string `json:"namespace,omitempty"`
-
+	// image is the Trino container image. The generated configuration needs
+	// Trino 484 or later.
 	// image is the Trino container image.
 	// +optional
 	Image string `json:"image,omitempty"`

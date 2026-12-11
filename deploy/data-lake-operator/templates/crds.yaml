@@ -1885,7 +1885,10 @@ spec:
                       type: object
                     type: array
                   image:
-                    description: image is the Trino container image.
+                    description: |-
+                      image is the Trino container image. The generated configuration needs
+                      Trino 484 or later.
+                      image is the Trino container image.
                     type: string
                   namespace:
                     description: |-

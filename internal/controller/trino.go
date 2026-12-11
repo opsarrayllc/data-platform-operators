@@ -298,7 +298,7 @@ func lakekeeperCatalogProperties(dp *dataplatformv1alpha1.DataLake, store object
 		"iceberg.rest-catalog.warehouse":                  dp.Spec.Lakekeeper.Warehouse.NameOrDefault(),
 		"iceberg.rest-catalog.nested-namespace-enabled":   strconv.FormatBool(true),
 		"iceberg.unique-table-location":                   strconv.FormatBool(true),
-		"fs.native-s3.enabled":                            strconv.FormatBool(true),
+		"fs.s3.enabled":                                   strconv.FormatBool(true),
 		"s3.region":                                       store.Region,
 		"iceberg.rest-catalog.vended-credentials-enabled": strconv.FormatBool(store.STSEnabled),
 	}
