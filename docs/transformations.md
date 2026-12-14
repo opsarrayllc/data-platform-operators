@@ -110,7 +110,7 @@ The container gets one argument, its mode, and these environment variables:
   3. Otherwise run as in `run` mode. Record the snapshots only after dbt succeeds, so a failed run is retried on the next tick.
 
   Don't watch a table the lane itself writes, or the lane runs on every tick.
-- **`maintain`:** for every table in each namespace, run `ALTER TABLE … EXECUTE optimize(file_size_threshold => …)`, `expire_snapshots(retention_threshold => …)` and `remove_orphan_files(retention_threshold => …)`.
+- **`maintain`:** for every table in each namespace, run `ALTER TABLE … EXECUTE optimize(file_size_threshold => …)`, `expire_snapshots(retention_threshold => …)` and `remove_orphan_files(retention_threshold => …)`. Wait for Trino's `/v1/info` to report that startup has finished before each table, and retry a table that fails on a connection or startup error.
 
 The runner runs as uid 65532.
 

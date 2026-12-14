@@ -110,6 +110,9 @@ signs in to Trino as the `debezium` ServiceAccount, so it needs Trino and
 - **Concurrent commits.** Optimize keeps the rewritten rows' sequence numbers, so
   equality deletes the sink commits while it runs still apply to them. A
   commit that does conflict fails that table, and the next run retries it.
+- **Trino restarts.** Each table waits up to 10 minutes for Trino to finish
+  starting, and is tried up to three times if it fails on a connection or
+  startup error. If Trino stays down, the run stops and the next one starts over.
 - **Load.** The first run on tables that were never compacted reads them in
   full. Schedule it when Trino is quiet.
 - **Logs.** `kubectl logs -n debezium job/<job>` prints `maintained <ns>.<table>`

@@ -38,7 +38,11 @@ Exit codes: 0 success (including an on-change poll that found nothing new),
   Don't watch a table the lane itself writes, or the lane runs on every tick.
 - **maintain:** `optimize`, `expire_snapshots` and `remove_orphan_files` on
   every table in each namespace. A failing table is logged and the rest
-  carry on. Trino rejects retentions below the catalog's minimum (7 days by
+  carry on. Before each table the runner waits up to 10 minutes for Trino's
+  `/v1/info` to report that startup has finished, and it tries a table up to
+  three times when it fails on a connection or startup error, so a Trino
+  restart doesn't fail the rest of the run. If Trino stays down, the run
+  stops. Trino rejects retentions below the catalog's minimum (7 days by
   default).
 
 ## Optional variables

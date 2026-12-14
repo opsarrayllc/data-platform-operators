@@ -6,6 +6,7 @@ import subprocess
 
 import pytest
 import requests
+import trino.exceptions
 import yaml
 
 from dbt_runner import __main__ as runner
@@ -396,9 +397,133 @@ def test_statements():
     ]
 
 
-def test_maintain_continues_after_failure():
+class FlakyConn(FakeConn):
+    """Raises the given errors, in order, for statements containing fail_on."""
+
+    def __init__(self, tables, fail_on, errors):
+        super().__init__(tables)
+        self.match, self.errors = fail_on, list(errors)
+
+    def cursor(self):
+        conn = self
+
+        class Cursor(FakeCursor):
+            failed = False
+
+            def execute(self, sql):
+                super().execute(sql)
+                if conn.match in sql and conn.errors:
+                    self.failed = True
+                    raise conn.errors.pop(0)
+
+            def close(self):
+                # The real cursor cancels the query, which fails as well.
+                if self.failed:
+                    raise RuntimeError("cancel failed")
+
+        return Cursor(conn)
+
+
+def query_error(name):
+    return trino.exceptions.TrinoQueryError({"errorName": name, "errorType": "INTERNAL_ERROR"})
+
+
+@pytest.fixture
+def maintain_env(monkeypatch):
+    """Maintain without sleeping; returns the config and the readiness waits."""
+    waits = []
+    monkeypatch.setattr(maintain, "wait_ready", waits.append)
+    monkeypatch.setattr(maintain, "RETRY_DELAY", 0)
+    return cfg.load("maintain", {**BASE_ENV, "MAINTAIN_NAMESPACES": "sales,crm"}), waits
+
+
+@pytest.mark.parametrize("error, transient", [
+    (trino.exceptions.TrinoConnectionError("failed to fetch"), True),
+    (requests.ConnectionError("refused"), True),
+    (trino.exceptions.Http503Error("error 503: service unavailable"), True),
+    (trino.exceptions.HttpError("error 404: b'Query not found'"), True),
+    (trino.exceptions.HttpError("error 401: b'Unauthorized'"), False),
+    (query_error("SERVER_STARTING_UP"), True),
+    (query_error("NO_NODES_AVAILABLE"), True),
+    (query_error("ICEBERG_COMMIT_ERROR"), False),
+    (RuntimeError("boom"), False),
+])
+def test_is_transient(error, transient):
+    assert trino_conn.is_transient(error) is transient
+
+
+def test_maintain_resumes_after_restart(maintain_env):
+    c, waits = maintain_env
+    conn = FlakyConn(TABLES, '"sales"."a" EXECUTE expire_snapshots',
+                     [trino.exceptions.TrinoConnectionError("gone"), query_error("SERVER_STARTING_UP")])
+    assert maintain.maintain(conn, c) == 0
+    a = [s.split("EXECUTE ")[1].split("(")[0] for s in conn.executed if '"sales"."a"' in s]
+    assert a == ["optimize", "expire_snapshots", "expire_snapshots", "expire_snapshots", "remove_orphan_files"]
+    # The listing, the four tables, and the two retries.
+    assert len(waits) == 1 + 4 + 2
+
+
+def test_maintain_retries_are_bounded(maintain_env):
+    c, _ = maintain_env
+    conn = FlakyConn(TABLES, '"sales"."a" EXECUTE optimize', [query_error("SERVER_STARTING_UP")] * 9)
+    assert maintain.maintain(conn, c) == 1
+    altered = [s for s in conn.executed if s.startswith("ALTER")]
+    assert len(altered) == maintain.ATTEMPTS + 3 * 3
+
+
+def test_maintain_retries_listing(maintain_env):
+    c, _ = maintain_env
+    conn = FlakyConn(TABLES, "information_schema", [query_error("SERVER_STARTING_UP")])
+    assert maintain.maintain(conn, c) == 0
+
+
+def test_maintain_stops_when_trino_stays_down(monkeypatch, maintain_env):
+    c, waits = maintain_env
+    conn = FakeConn(TABLES)
+
+    def wait(t):
+        waits.append(t)
+        if len(waits) == 3:
+            raise trino_conn.TrinoUnavailable("down")
+
+    monkeypatch.setattr(maintain, "wait_ready", wait)
+    monkeypatch.setattr(runner, "connect", lambda t: conn)
+    monkeypatch.setattr(runner.cfg, "load", lambda mode: c)
+    assert runner.main(["maintain"]) == 1
+    assert len(waits) == 3  # listing, the first table, then nothing after the second
+    assert conn.closed
+
+
+def test_wait_ready(monkeypatch, tmp_path):
+    token = tmp_path / "token"
+    token.write_text("t")
+    t = cfg.load("maintain", {**BASE_ENV, "MAINTAIN_NAMESPACES": "sales", "TRINO_TOKEN_FILE": str(token)}).trino
+    answers = [requests.ConnectionError("refused"), FakeResponse(status=503),
+               FakeResponse({"starting": True}), FakeResponse({"starting": False})]
+    urls = []
+
+    def get(url, **kwargs):
+        urls.append(url)
+        assert kwargs["verify"] == t.ca_file
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(trino_conn.requests, "get", get)
+    monkeypatch.setattr(trino_conn, "READY_INTERVAL", 0)
+    trino_conn.wait_ready(t)
+    assert urls == ["https://trino.trino.svc:8443/v1/info"] * 4
+
+    answers[:] = [FakeResponse({"starting": True})]
+    monkeypatch.setattr(trino_conn, "READY_TIMEOUT", 0)
+    with pytest.raises(trino_conn.TrinoUnavailable, match="still starting"):
+        trino_conn.wait_ready(t)
+
+
+def test_maintain_continues_after_failure(maintain_env):
+    c, _ = maintain_env
     conn = FakeConn(TABLES, fail_on='"sales"."a" EXECUTE optimize')
-    c = cfg.load("maintain", {**BASE_ENV, "MAINTAIN_NAMESPACES": "sales,crm"})
     assert maintain.maintain(conn, c) == 1
     altered = [s for s in conn.executed if s.startswith("ALTER")]
     # a failed on its first statement; b and both crm tables got all three.

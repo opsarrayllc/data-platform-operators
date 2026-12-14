@@ -19,7 +19,7 @@ from . import config as cfg
 from . import state, watch
 from .maintain import maintain
 from .project import run_dbt
-from .trino_conn import connect
+from .trino_conn import TrinoUnavailable, connect
 
 log = logging.getLogger("dbt_runner")
 
@@ -78,6 +78,9 @@ def main(argv: list[str] | None = None) -> int:
     conn = connect(conf.trino)
     try:
         failures = maintain(conn, conf)
+    except TrinoUnavailable as e:
+        log.error("%s", e)
+        return 1
     finally:
         conn.close()
     if failures:
